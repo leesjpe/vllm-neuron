@@ -462,6 +462,16 @@ def compute_swa_num_blocks(
             if fp8_packed:
                 multiples = -(-num_swa_blocks // min_viable_blocks)
                 num_swa_blocks = multiples * min_viable_blocks
+    # The decode mask kernel shards s_prior over the lnc programs and needs it
+    # to be a multiple of lnc * P_MAX, also for a batch-sharded row bucket. A
+    # 512-token window with block_size 32 rounds to 640 tokens (an odd P_MAX
+    # count), which fails to compile at LNC=2 with NCC_INKI016
+    # (min_multiple=256). Round up to the sharded tile when it fits.
+    shard_blocks = (lnc * SWA_ATTENTION_PMAX) // block_size
+    if shard_blocks > 0:
+        rounded = -(-num_swa_blocks // shard_blocks) * shard_blocks
+        if rounded <= full_ctx_blocks:
+            num_swa_blocks = rounded
     return min(num_swa_blocks, full_ctx_blocks)
 
 

@@ -5332,6 +5332,15 @@ class NeuronModelRunner(KVConnectorModelRunnerMixin, NeuronECConnectorModelRunne
         if bs % lnc != 0:
             min_viable_blocks = (2 * lnc * P_MAX) // block_size
             num_swa_blocks = max(num_swa_blocks, min_viable_blocks)
+        # The decode mask kernel shards s_prior over the lnc programs and needs
+        # it to be a multiple of lnc * P_MAX for every bucket, batch-sharded or
+        # not. A window outside [128, 255] can round to an odd P_MAX count: a
+        # 512-token window with block_size 32 gives 640 tokens, which fails to
+        # compile at LNC=2 with NCC_INKI016 (min_multiple=256). Round up to the
+        # sharded tile.
+        shard_blocks = (lnc * P_MAX) // block_size
+        if shard_blocks > 0:
+            num_swa_blocks = -(-num_swa_blocks // shard_blocks) * shard_blocks
         dcp_block_size = block_size * max(self._dcp_size, 1)
         full_ctx_blocks = (self.max_model_len + dcp_block_size - 1) // dcp_block_size
         return min(num_swa_blocks, full_ctx_blocks)
